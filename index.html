@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LD2410B Radar Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700&family=Red+Hat+Text:wght@400;500;600&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Same visual language as the solar dashboard: oxford blue band, white panels, Red Hat.
+   Radar colours: teal = moving target, violet = still target, amber = detection distance. */
+:root{color-scheme:light dark;
+--bg:light-dark(#f3f5fa,#070f26);--panel:light-dark(#ffffff,#0f1c3d);--ink:light-dark(#0b1f4b,#e8edf8);
+--mute:light-dark(#5a6785,#9aa7c7);--line:light-dark(#dfe4ef,#22315a);--band:#0b1f4b;
+--move:#0fa3a3;--still:#7b5cff;--det:#f29d0b;--hot:#e0115f;--ok:#1f9d55}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif}
+h1,h2{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.1;margin:0}
+h1{font-size:clamp(26px,4vw,40px)}h2{font-size:21px;margin-bottom:4px}
+.band{background:var(--band);color:#fff;padding:22px clamp(16px,4vw,40px) 26px}
+.band p{margin:6px 0 0;color:#b8c4e3;max-width:70ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+button{font:600 15px "Red Hat Text",system-ui;border:0;border-radius:8px;padding:10px 16px;cursor:pointer;background:var(--det);color:#1a1200}
+button.sec{background:transparent;color:inherit;border:1.5px solid currentColor}
+button.danger{background:var(--hot);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;background:#ffffff1a;font-size:14px}
+.dot{width:10px;height:10px;border-radius:50%;background:#8893b0}
+.dot.on{background:#38d07a}.dot.busy{background:var(--det)}
+main{padding:20px clamp(16px,4vw,40px) 48px;display:grid;gap:18px;max-width:1280px;margin:0 auto}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 14px}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr))}
+.stats{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.stat{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.stat .k{font-size:13px;color:var(--mute)}
+.stat .v{font:700 30px "Red Hat Display";font-variant-numeric:tabular-nums}
+.stat .u{font-size:14px;color:var(--mute);font-weight:500}
+.state{font:700 34px "Red Hat Display";padding:14px 18px;border-radius:10px;background:var(--line);text-align:center}
+.state.s1{background:var(--move);color:#fff}.state.s2{background:var(--still);color:#fff}.state.s3{background:linear-gradient(90deg,var(--move),var(--still));color:#fff}
+canvas{width:100%;height:190px;display:block}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:6px}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{color:var(--mute);font-weight:600}
+td.num{font-variant-numeric:tabular-nums;width:3.2em;text-align:right;font-family:"Red Hat Mono",monospace}
+input[type=range]{width:100%}
+input[type=number],select{font:inherit;width:6em;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.move{accent-color:var(--move)}.still{accent-color:var(--still)}
+.gates{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;align-items:end;height:200px;margin-top:8px}
+.gate{position:relative;height:100%;display:flex;gap:3px;align-items:flex-end;border-bottom:1px solid var(--line)}
+.gate .b{flex:1;border-radius:3px 3px 0 0;transition:height .12s}
+.gate .t{position:absolute;left:0;right:0;height:0;border-top:2px dashed}
+.glabels{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;font-size:12px;color:var(--mute);text-align:center;margin-top:4px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.note{font-size:13px;color:var(--mute)}
+.warn{background:#e0115f1a;border:1px solid var(--hot);border-radius:10px;padding:12px 14px;display:none}
+pre{font:12px/1.4 "Red Hat Mono",monospace;max-height:220px;overflow:auto;background:var(--bg);padding:10px;border-radius:8px;margin:8px 0 0;white-space:pre-wrap}
+details summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>LD2410B Radar Dashboard</h1>
+  <p>Live presence data and sensitivity settings over the radar's own Bluetooth. No HLK app and no wires needed. Use Chrome or Edge on a laptop or an Android phone.</p>
+  <div class="bar">
+    <button id="btnConnect">Connect radar</button>
+    <button id="btnDisconnect" class="sec" disabled>Disconnect</button>
+    <span class="pill"><span id="dot" class="dot"></span><span id="status">Not connected</span></span>
+    <span class="pill" id="fw">Firmware: -</span>
+    <label class="pill"><input type="checkbox" id="allDevices"> Show all Bluetooth devices</label>
+  </div>
+</header>
+
+<main>
+  <div class="warn" id="noBle">This browser has no Web Bluetooth. Open this page in <b>Chrome</b> or <b>Edge</b> (Windows, macOS, Android). iPhone Safari and Firefox do not support it.</div>
+
+  <section class="panel">
+    <h2>Live reading</h2>
+    <p class="sub">Updates about 10 times a second while connected.</p>
+    <div class="grid">
+      <div>
+        <div id="state" class="state">-</div>
+        <div class="stats" style="margin-top:12px">
+          <div class="stat"><div class="k">Detection distance</div><div class="v" id="vDet">-<span class="u"> cm</span></div></div>
+          <div class="stat"><div class="k">Frames / s</div><div class="v" id="vHz">-</div></div>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="k" style="color:var(--move)">Moving target</div><div class="v" id="vMoveD">-<span class="u"> cm</span></div><div class="k">energy <b id="vMoveE">-</b></div></div>
+        <div class="stat"><div class="k" style="color:var(--still)">Still target</div><div class="v" id="vStillD">-<span class="u"> cm</span></div><div class="k">energy <b id="vStillE">-</b></div></div>
+        <div class="stat"><div class="k">Light sensor</div><div class="v" id="vLight">-</div><div class="k">engineering mode only</div></div>
+        <div class="stat"><div class="k">OUT pin</div><div class="v" id="vOut">-</div><div class="k">engineering mode only</div></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Distance (last 60 s)</h2>
+      <canvas id="cDist"></canvas>
+      <div class="legend"><span><i style="background:var(--det)"></i>Detection</span><span><i style="background:var(--move)"></i>Moving</span><span><i style="background:var(--still)"></i>Still</span></div>
+    </section>
+    <section class="panel">
+      <h2>Energy (last 60 s)</h2>
+      <canvas id="cEn"></canvas>
+      <div class="legend"><span><i style="background:var(--move)"></i>Moving energy</span><span><i style="background:var(--still)"></i>Still energy</span></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Energy per gate vs threshold</h2>
+    <p class="sub">Turn on engineering mode to see the energy at each distance gate. A gate detects a person when its bar rises above its dashed line. Lower sensitivity value = more sensitive.</p>
+    <div class="row"><label><input type="checkbox" id="eng"> Engineering mode</label><span class="note" id="gateRes">Gate size: 0.75 m</span></div>
+    <div class="gates" id="gates"></div>
+    <div class="glabels" id="glabels"></div>
+    <div class="legend"><span><i style="background:var(--move)"></i>Moving energy / threshold</span><span><i style="background:var(--still)"></i>Still energy / threshold</span></div>
+  </section>
+
+  <section class="panel">
+    <h2>Sensitivity settings</h2>
+    <p class="sub">Read the current settings from the radar, change them, then press <b>Write to radar</b>. Settings are kept in the radar's memory after power off. Values are 0–100; a lower value means a weaker signal is enough to trigger.</p>
+    <div class="row" style="margin-bottom:12px">
+      <button id="btnRead" class="sec" disabled>Read from radar</button>
+      <button id="btnWrite" disabled>Write to radar</button>
+      <select id="preset">
+        <option value="">Preset…</option>
+        <option value="default">Factory default</option>
+        <option value="room">Small room (fan, 0–3 m)</option>
+        <option value="less">Less sensitive (fewer false triggers)</option>
+      </select>
+    </div>
+    <table>
+      <thead><tr><th>Gate</th><th>Distance</th><th>Moving</th><th></th><th>Still</th><th></th></tr></thead>
+      <tbody id="sensRows"></tbody>
+    </table>
+    <div class="row" style="margin-top:14px">
+      <label>Max moving gate <input type="number" id="maxMove" min="2" max="8" value="8"></label>
+      <label>Max still gate <input type="number" id="maxStill" min="2" max="8" value="8"></label>
+      <label>No-one delay <input type="number" id="noOne" min="0" max="65535" value="5"> s</label>
+    </div>
+    <p class="note">Gates 0 and 1 still sensitivity are fixed by the radar and cannot be changed. The no-one delay is how long the radar keeps reporting a person after they leave.</p>
+  </section>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Record data</h2>
+      <p class="sub">Record the live frames and download them as CSV for the report.</p>
+      <div class="row">
+        <button id="btnRec" class="sec">Start recording</button>
+        <button id="btnCsv" class="sec" disabled>Download CSV</button>
+        <input id="recLabel" placeholder="label, e.g. 1.0m" style="font:inherit;padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)">
+        <span class="note" id="recInfo">0 rows</span>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Radar</h2>
+      <p class="sub">Restart applies some settings. Factory reset restores all default sensitivities.</p>
+      <div class="row">
+        <button id="btnRestart" class="sec" disabled>Restart radar</button>
+        <button id="btnFactory" class="danger" disabled>Factory reset</button>
+      </div>
+      <details style="margin-top:12px"><summary>Bluetooth log</summary><pre id="log"></pre></details>
+    </section>
+  </div>
+</main>
+
+<script>
+'use strict';
+// ---------- LD2410B protocol (HLK serial protocol v1.04; same frames over BLE) ----------
+const SVC = 0xfff0, CH_NOTIFY = 0xfff1, CH_WRITE = 0xfff2;
+const CMD_HDR = [0xFD, 0xFC, 0xFB, 0xFA], CMD_END = [0x04, 0x03, 0x02, 0x01];
+const DAT_HDR = [0xF4, 0xF3, 0xF2, 0xF1], DAT_END = [0xF8, 0xF7, 0xF6, 0xF5];
+const u32 = v => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255];
+function frame(word, value = []) {
+  const len = 2 + value.length;
+  return new Uint8Array([...CMD_HDR, len & 255, len >> 8, word & 255, word >> 8, ...value, ...CMD_END]);
+}
+const CMD = {
+  password: () => frame(0x00A8, [...'HiLink'].map(c => c.charCodeAt(0))),
+  enableConfig: () => frame(0x00FF, [0x01, 0x00]),
+  endConfig: () => frame(0x00FE),
+  readParams: () => frame(0x0061),
+  engOn: () => frame(0x0062),
+  engOff: () => frame(0x0063),
+  firmware: () => frame(0x00A0),
+  readRes: () => frame(0x00AB),
+  restart: () => frame(0x00A3),
+  factory: () => frame(0x00A2),
+  setGate: (g, m, s) => frame(0x0064, [0, 0, ...u32(g), 1, 0, ...u32(m), 2, 0, ...u32(s)]),
+  setMax: (mg, sg, d) => frame(0x0060, [0, 0, ...u32(mg), 1, 0, ...u32(sg), 2, 0, ...u32(d)]),
+};
+const PRESETS = {
+  default: { move: [50, 50, 40, 30, 20, 15, 15, 15, 15], still: [0, 0, 40, 40, 30, 30, 20, 20, 20], maxMove: 8, maxStill: 8, noOne: 5 },
+  room:    { move: [50, 50, 40, 30, 25, 20, 100, 100, 100], still: [0, 0, 40, 40, 35, 35, 100, 100, 100], maxMove: 5, maxStill: 5, noOne: 10 },
+  less:    { move: [60, 60, 50, 40, 30, 25, 25, 25, 25], still: [0, 0, 50, 50, 40, 40, 30, 30, 30], maxMove: 8, maxStill: 8, noOne: 5 },
+};
+
+// ---------- state ----------
+let dev = null, chW = null, chN = null, rx = [], pending = null, busy = false;
+let sens = { move: PRESETS.default.move.slice(), still: PRESETS.default.still.slice() };
+let gateM = new Array(9).fill(0), gateS = new Array(9).fill(0), gateSize = 75;
+const hist = [];              // {t, det, md, sd, me, se}
+let frameTimes = [], rec = null;
+const $ = id => document.getElementById(id);
+const hex = a => Array.from(a, b => b.toString(16).padStart(2, '0')).join(' ');
+function log(s) { const p = $('log'); p.textContent = (new Date().toLocaleTimeString() + '  ' + s + '\n' + p.textContent).slice(0, 8000); }
+function setStatus(s, cls) { $('status').textContent = s; $('dot').className = 'dot ' + (cls || ''); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- BLE ----------
+async function connect() {
+  try {
+    const opts = $('allDevices').checked
+      ? { acceptAllDevices: true, optionalServices: [SVC] }
+      : { filters: [{ namePrefix: 'HLK' }, { services: [SVC] }], optionalServices: [SVC] };
+    dev = await navigator.bluetooth.requestDevice(opts);
+    dev.addEventListener('gattserverdisconnected', onDisconnect);
+    setStatus('Connecting to ' + (dev.name || 'radar') + '…', 'busy');
+    const gatt = await dev.gatt.connect();
+    const svc = await gatt.getPrimaryService(SVC);
+    chN = await svc.getCharacteristic(CH_NOTIFY);
+    chW = await svc.getCharacteristic(CH_WRITE);
+    chN.addEventListener('characteristicvaluechanged', e => onData(new Uint8Array(e.target.value.buffer)));
+    await chN.startNotifications();
+    // Newer firmware needs the Bluetooth password (default "HiLink") before it accepts commands.
+    await send(CMD.password(), 0x01A8, true);
+    setStatus('Connected: ' + (dev.name || 'radar'), 'on');
+    ['btnDisconnect', 'btnRead', 'btnWrite', 'btnRestart', 'btnFactory'].forEach(id => $(id).disabled = false);
+    $('btnConnect').disabled = true;
+    await readAll();
+  } catch (err) {
+    log('connect error: ' + err.message);
+    setStatus(err.name === 'NotFoundError' ? 'No radar chosen' : 'Error: ' + err.message);
+  }
+}
+function onDisconnect() {
+  setStatus('Disconnected'); chW = chN = null;
+  ['btnDisconnect', 'btnRead', 'btnWrite', 'btnRestart', 'btnFactory'].forEach(id => $(id).disabled = true);
+  $('btnConnect').disabled = false;
+}
+async function write(bytes) {
+  log('TX ' + hex(bytes));
+  if (chW.writeValueWithoutResponse) await chW.writeValueWithoutResponse(bytes);
+  else await chW.writeValue(bytes);
+}
+// Send a command and wait for its ACK (command word | 0x0100). soft = don't throw on timeout.
+function send(bytes, ackWord, soft) {
+  return new Promise(async (resolve, reject) => {
+    const to = setTimeout(() => { pending = null; soft ? resolve(null) : reject(new Error('no reply to command 0x' + (ackWord & 0xff).toString(16))); }, 1500);
+    pending = { ackWord, done: d => { clearTimeout(to); pending = null; resolve(d); } };
+    try { await write(bytes); } catch (e) { clearTimeout(to); pending = null; soft ? resolve(null) : reject(e); }
+  });
+}
+// Run commands inside config mode (radar stops reporting while in config mode).
+async function inConfig(fn) {
+  if (!chW) { alert('Connect the radar first.'); return; }
+  if (busy) return; busy = true; setStatus('Working…', 'busy');
+  try {
+    await send(CMD.enableConfig(), 0x01FF);
+    await fn();
+  } catch (e) { log('error: ' + e.message); alert('Radar did not answer: ' + e.message); }
+  finally {
+    try { await send(CMD.endConfig(), 0x01FE, true); } catch (e) { }
+    busy = false; if (chW) setStatus('Connected: ' + (dev.name || 'radar'), 'on');
+  }
+}
+
+// ---------- incoming stream ----------
+function startsAt(buf, i, pat) { for (let k = 0; k < 4; k++) if (buf[i + k] !== pat[k]) return false; return true; }
+function onData(bytes) {
+  for (const b of bytes) rx.push(b);
+  if (rx.length > 4096) rx = rx.slice(-1024);
+  for (;;) {
+    let i = 0;
+    while (i + 4 <= rx.length && !startsAt(rx, i, DAT_HDR) && !startsAt(rx, i, CMD_HDR)) i++;
+    if (i) rx.splice(0, i);
+    if (rx.length < 6) return;
+    const len = rx[4] | (rx[5] << 8);
+    if (len > 200) { rx.splice(0, 4); continue; }
+    if (rx.length < len + 10) return;
+    const isData = startsAt(rx, 0, DAT_HDR), end = isData ? DAT_END : CMD_END;
+    if (!startsAt(rx, len + 6, end)) { rx.splice(0, 4); continue; }
+    const d = rx.slice(6, 6 + len);
+    rx.splice(0, len + 10);
+    isData ? onReport(d) : onAck(d);
+  }
+}
+function onAck(d) {
+  const word = d[0] | (d[1] << 8), status = d[2] | (d[3] << 8), r = d.slice(4);
+  log('RX ack 0x' + word.toString(16) + (status ? ' FAILED' : ' ok') + ' ' + hex(r));
+  if (word === 0x0161 && status === 0 && r[0] === 0xAA) {        // read parameters
+    const n = r[1];
+    $('maxMove').value = r[2]; $('maxStill').value = r[3];
+    sens.move = r.slice(4, 5 + n); sens.still = r.slice(5 + n, 6 + 2 * n);
+    $('noOne').value = r[6 + 2 * n] | (r[7 + 2 * n] << 8);
+    renderSens();
+  }
+  if (word === 0x01A0 && status === 0) {                           // firmware version
+    const maj = r[2] | (r[3] << 8), min = r[4] | (r[5] << 8) | (r[6] << 16) | (r[7] << 24);
+    $('fw').textContent = 'Firmware: V' + (maj >> 8) + '.' + (maj & 255).toString(16).padStart(2, '0') + '.' + (min >>> 0).toString(16).padStart(8, '0');
+  }
+  if (word === 0x01AB && status === 0) {                           // distance resolution
+    gateSize = (r[0] | (r[1] << 8)) === 1 ? 20 : 75;
+    $('gateRes').textContent = 'Gate size: ' + (gateSize / 100) + ' m'; renderSens(); renderGateLabels();
+  }
+  if (pending && pending.ackWord === word) pending.done(status === 0 ? r : null);
+}
+function onReport(d) {
+  if (d[1] !== 0xAA || d.length < 11) return;
+  const eng = d[0] === 0x01;
+  const st = d[2] & 3, md = d[3] | (d[4] << 8), me = d[5], sd = d[6] | (d[7] << 8), se = d[8], det = d[9] | (d[10] << 8);
+  let light = null, out = null;
+  if (eng && d.length > 13) {
+    const nm = d[11], ns = d[12];
+    gateM = d.slice(13, 14 + nm); gateS = d.slice(14 + nm, 15 + nm + ns);
+    light = d[15 + nm + ns]; out = d[16 + nm + ns];
+  }
+  const t = performance.now();
+  frameTimes.push(t); while (frameTimes.length && t - frameTimes[0] > 2000) frameTimes.shift();
+  hist.push({ t, det: st ? det : null, md: st & 1 ? md : null, sd: st & 2 ? sd : null, me, se });
+  while (hist.length && t - hist[0].t > 60000) hist.shift();
+  if (rec) {
+    rec.rows.push([Math.round(t - rec.t0), st, md, me, sd, se, det, light ?? '', out ?? '', ...(eng ? [...gateM, ...gateS] : [])].join(','));
+    $('recInfo').textContent = rec.rows.length + ' rows';
+  }
+  const names = ['No one', 'Moving', 'Still', 'Moving + still'];
+  $('state').textContent = names[st]; $('state').className = 'state s' + st;
+  $('vDet').innerHTML = det + '<span class="u"> cm</span>';
+  $('vMoveD').innerHTML = md + '<span class="u"> cm</span>'; $('vMoveE').textContent = me;
+  $('vStillD').innerHTML = sd + '<span class="u"> cm</span>'; $('vStillE').textContent = se;
+  $('vHz').textContent = (frameTimes.length / 2).toFixed(1);
+  if (eng) { $('vLight').textContent = light; $('vOut').textContent = out ? 'HIGH' : 'LOW'; renderGates(); }
+}
+
+// ---------- commands ----------
+async function readAll() {
+  await inConfig(async () => {
+    await send(CMD.firmware(), 0x01A0, true);
+    await send(CMD.readRes(), 0x01AB, true);
+    await send(CMD.readParams(), 0x0161);
+  });
+}
+async function writeAll() {
+  const mm = clamp(+$('maxMove').value, 2, 8), ms = clamp(+$('maxStill').value, 2, 8), no = clamp(+$('noOne').value, 0, 65535);
+  await inConfig(async () => {
+    await send(CMD.setMax(mm, ms, no), 0x0160);
+    for (let g = 0; g < 9; g++) await send(CMD.setGate(g, sens.move[g], sens.still[g]), 0x0164);
+    await send(CMD.readParams(), 0x0161);      // read back to confirm
+  });
+  log('settings written');
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, Math.round(v) || 0));
+
+// ---------- UI ----------
+function renderSens() {
+  const tb = $('sensRows'); tb.innerHTML = '';
+  for (let g = 0; g < 9; g++) {
+    const a = (g * gateSize / 100).toFixed(2), b = ((g + 1) * gateSize / 100).toFixed(2);
+    const fixed = g < 2;
+    tb.insertAdjacentHTML('beforeend', `<tr><td>${g}</td><td>${a}–${b} m</td>
+      <td><input type="range" class="move" min="0" max="100" value="${sens.move[g]}" data-k="move" data-g="${g}"></td><td class="num" id="m${g}">${sens.move[g]}</td>
+      <td><input type="range" class="still" min="0" max="100" value="${sens.still[g]}" data-k="still" data-g="${g}" ${fixed ? 'disabled title="Fixed by the radar"' : ''}></td><td class="num" id="s${g}">${sens.still[g]}</td></tr>`);
+  }
+  renderGates();
+}
+$('sensRows').addEventListener('input', e => {
+  const el = e.target; if (!el.dataset.k) return;
+  sens[el.dataset.k][+el.dataset.g] = +el.value;
+  $((el.dataset.k === 'move' ? 'm' : 's') + el.dataset.g).textContent = el.value;
+  renderGates();
+});
+function renderGateLabels() {
+  $('glabels').innerHTML = Array.from({ length: 9 }, (_, g) => `<div>G${g}<br>${(g * gateSize / 100).toFixed(1)} m</div>`).join('');
+}
+function renderGates() {
+  const box = $('gates');
+  if (!box.children.length) box.innerHTML = Array.from({ length: 9 }, () =>
+    '<div class="gate"><div class="b" style="background:var(--move)"></div><div class="b" style="background:var(--still)"></div><div class="t" style="border-color:var(--move)"></div><div class="t" style="border-color:var(--still)"></div></div>').join('');
+  [...box.children].forEach((el, g) => {
+    const [bm, bs, tm, ts] = el.children;
+    bm.style.height = (gateM[g] || 0) + '%'; bs.style.height = (gateS[g] || 0) + '%';
+    tm.style.bottom = sens.move[g] + '%'; ts.style.bottom = sens.still[g] + '%';
+    tm.style.right = '50%'; ts.style.left = '50%';
+  });
+}
+function drawChart(cv, series, maxY, unit) {
+  const r = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * r) { cv.width = w * r; cv.height = h * r; }
+  const c = cv.getContext('2d'); c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.body), L = 40, B = 18, now = performance.now();
+  c.font = '11px Red Hat Text, sans-serif'; c.fillStyle = css.getPropertyValue('--mute'); c.strokeStyle = css.getPropertyValue('--line');
+  for (let k = 0; k <= 4; k++) {
+    const y = (h - B) * (1 - k / 4); c.beginPath(); c.moveTo(L, y); c.lineTo(w, y); c.stroke();
+    c.fillText(Math.round(maxY * k / 4) + unit, 2, Math.max(10, y + 4));
+  }
+  c.fillText('-60 s', L, h - 4); c.fillText('now', w - 24, h - 4);
+  for (const [key, color] of series) {
+    c.strokeStyle = css.getPropertyValue(color); c.lineWidth = 2; c.beginPath(); let pen = false;
+    for (const p of hist) {
+      const v = p[key]; const x = L + (w - L) * (1 - (now - p.t) / 60000);
+      if (v == null) { pen = false; continue; }
+      const y = (h - B) * (1 - Math.min(v, maxY) / maxY);
+      pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true;
+    }
+    c.stroke();
+  }
+}
+function tick() {
+  const maxD = Math.max(300, ...hist.map(p => Math.max(p.det || 0, p.md || 0, p.sd || 0)));
+  drawChart($('cDist'), [['det', '--det'], ['md', '--move'], ['sd', '--still']], Math.ceil(maxD / 100) * 100, '');
+  drawChart($('cEn'), [['me', '--move'], ['se', '--still']], 100, '');
+  if (frameTimes.length && performance.now() - frameTimes[frameTimes.length - 1] > 2000) $('vHz').textContent = '0';
+  requestAnimationFrame(tick);
+}
+
+$('btnConnect').onclick = connect;
+$('btnDisconnect').onclick = () => dev && dev.gatt.disconnect();
+$('btnRead').onclick = readAll;
+$('btnWrite').onclick = () => confirm('Write these sensitivity settings to the radar?') && writeAll();
+$('btnRestart').onclick = () => inConfig(() => send(CMD.restart(), 0x01A3, true));
+$('btnFactory').onclick = () => confirm('Reset all radar settings to factory default? The radar restarts afterwards.') &&
+  inConfig(async () => { await send(CMD.factory(), 0x01A2); await send(CMD.restart(), 0x01A3, true); });
+$('eng').onchange = e => { if (!chW) { e.target.checked = false; return alert('Connect the radar first.'); } inConfig(() => send(e.target.checked ? CMD.engOn() : CMD.engOff(), e.target.checked ? 0x0162 : 0x0163)); };
+$('preset').onchange = e => {
+  const p = PRESETS[e.target.value]; if (!p) return;
+  sens = { move: p.move.slice(), still: p.still.slice() };
+  $('maxMove').value = p.maxMove; $('maxStill').value = p.maxStill; $('noOne').value = p.noOne;
+  renderSens(); e.target.value = '';
+};
+$('btnRec').onclick = () => {
+  if (rec && rec.on) { rec.on = false; $('btnRec').textContent = 'Start recording'; $('btnCsv').disabled = !rec.rows.length; recStop = rec; rec = null; return; }
+  rec = { on: true, t0: performance.now(), rows: [], label: $('recLabel').value || 'run' };
+  $('btnRec').textContent = 'Stop recording'; $('btnCsv').disabled = true;
+};
+let recStop = null;
+$('btnCsv').onclick = () => {
+  if (!recStop) return;
+  const head = 't_ms,state,move_cm,move_en,still_cm,still_en,det_cm,light,out,' +
+    [...Array(9).keys()].map(g => 'gm' + g).join(',') + ',' + [...Array(9).keys()].map(g => 'gs' + g).join(',');
+  const blob = new Blob([head + '\n' + recStop.rows.join('\n') + '\n'], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'radar_' + recStop.label.replace(/[^\w.-]/g, '_') + '_' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.csv';
+  a.click(); URL.revokeObjectURL(a.href);
+};
+
+if (!navigator.bluetooth) { $('noBle').style.display = 'block'; $('btnConnect').disabled = true; }
+renderGateLabels(); renderSens(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>
